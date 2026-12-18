@@ -20,7 +20,7 @@ class DetectedCodeLookupService
         }
 
         if ($kind === 'finance') {
-            return $this->cashAdvance($code);
+            return $this->cashAdvance($code, 'finance');
         }
 
         if ($kind === 'po' || preg_match('/^\d{2,6}\/[A-Z]{1,8}-PO\/\d{1,2}\/\d{4}$/', $code)) {
@@ -28,7 +28,7 @@ class DetectedCodeLookupService
         }
 
         if (preg_match('/^(OP|TX|PF|BL|RE|PAY)-[A-Z0-9]+(?:-[A-Z0-9]+)*$/', $code)) {
-            return $this->cashAdvance($code);
+            return $this->cashAdvance($code, 'prefix');
         }
 
         throw ValidationException::withMessages(['code' => 'Format kode PO atau prefix tidak valid.']);
@@ -164,16 +164,18 @@ class DetectedCodeLookupService
         ];
     }
 
-    private function cashAdvance(string $code): array
+    private function cashAdvance(string $code, string $resultKind = 'prefix'): array
     {
         $connection = DB::connection('bmt_finance');
         $advance = $connection->table('cash_advances')
-            ->where('ticket_no', $code)
+            ->where(function ($query) use ($code) {
+                $query->where('ticket_no', $code)->orWhere('internal_memo', $code);
+            })
             ->whereNull('deleted_at')
-            ->first(['id', 'ticket_no', 'type', 'issue_type', 'title', 'description', 'reference_po', 'date', 'status']);
+            ->first(['id', 'ticket_no', 'internal_memo', 'type', 'issue_type', 'title', 'description', 'reference_po', 'date', 'status']);
 
         if (!$advance) {
-            return ['code' => $code, 'kind' => 'prefix', 'source' => 'bmt-finance', 'found' => false, 'items' => []];
+            return ['code' => $code, 'kind' => $resultKind, 'source' => 'bmt-finance', 'found' => false, 'items' => []];
         }
 
         $items = $connection->table('cash_advance_items')
@@ -191,7 +193,7 @@ class DetectedCodeLookupService
 
         return [
             'code' => $code,
-            'kind' => 'prefix',
+            'kind' => $resultKind,
             'source' => 'bmt-finance',
             'found' => true,
             'title' => $advance->title,
@@ -202,6 +204,8 @@ class DetectedCodeLookupService
             'type' => $advance->type,
             'issueType' => $advance->issue_type,
             'referencePo' => $advance->reference_po,
+            'financeTicket' => $advance->ticket_no,
+            'internalMemo' => $advance->internal_memo,
             'items' => $items,
             'total' => array_sum(array_column($items, 'subtotal')),
         ];

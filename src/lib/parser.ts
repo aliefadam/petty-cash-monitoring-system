@@ -211,6 +211,37 @@ function summaryValue(rows: Cell[][], label: string): number | null {
   return null;
 }
 
+function derivedSummary(transactions: Transaction[]): MonitoringSummary {
+  const ordered = [...transactions].sort((a, b) => a.date.localeCompare(b.date) || (a.rowNumber ?? 0) - (b.rowNumber ?? 0));
+  const openingIndex = ordered.findIndex((transaction) => /saldo\s+awal/i.test(`${transaction.title ?? ""} ${transaction.note ?? ""} ${transaction.description}`));
+  const openingTransaction = openingIndex >= 0 ? ordered[openingIndex] : null;
+  const movement = (transaction: Transaction) => transaction.type === "DB" ? transaction.amount : -transaction.amount;
+  const openingBalance = openingTransaction
+    ? (openingTransaction.debit ?? openingTransaction.amount)
+    : ordered[0]?.balance !== null && ordered[0]?.balance !== undefined
+      ? ordered[0].balance - movement(ordered[0])
+      : null;
+
+  let calculatedBalance = openingBalance;
+  const startIndex = openingIndex >= 0 ? openingIndex + 1 : 0;
+  for (const transaction of ordered.slice(startIndex)) {
+    if (calculatedBalance !== null) calculatedBalance += movement(transaction);
+  }
+
+  const lastBalance = ordered.at(-1)?.balance;
+  const updatedBalance = lastBalance ?? calculatedBalance;
+  const pendingReimburse = ordered
+    .filter((transaction) => transaction.reimburse?.trim().toLowerCase() === "belum")
+    .reduce((total, transaction) => total + transaction.amount, 0);
+
+  return {
+    openingBalance,
+    balanceShortage: openingBalance !== null && updatedBalance !== null ? openingBalance - updatedBalance : null,
+    updatedBalance,
+    pendingReimburse,
+  };
+}
+
 export async function parseMonitoringFile(file: File): Promise<MonitoringParseResult> {
   const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
   for (const sheetName of workbook.SheetNames) {
@@ -231,6 +262,7 @@ export async function parseMonitoringFile(file: File): Promise<MonitoringParseRe
     const index = {
       no: col("no"), date: col("tgltransaksi"), inv: col("inv"), tl: col("tl"), rfq: col("rfq"),
       pr: col("pr"), po: col("po"), suratNo: col("surat no"), title: col("title"), note: col("note"),
+      financeTicket: col("finance ticket"), internalMemo: col("internal memo"),
       referenceCode: rows[headerIndex].findIndex((value) => norm(value).replace(/\./g, "") === "no referensi"),
       debit: col("debit"), credit: col("kredit"), balance: col("saldo"), transactionLabel: col("transaksi"), reimburse: col("reimburse"),
     };
@@ -254,6 +286,8 @@ export async function parseMonitoringFile(file: File): Promise<MonitoringParseRe
         po: cellText(row[index.po]),
         suratNo: cellText(row[index.suratNo]),
         referenceCode: index.referenceCode >= 0 ? cellText(row[index.referenceCode]) : "",
+        financeTicket: cellText(row[index.financeTicket]),
+        internalMemo: cellText(row[index.internalMemo]),
         title: cellText(row[index.title]),
         note: cellText(row[index.note]),
         transactionLabel: cellText(row[index.transactionLabel]),
@@ -282,14 +316,15 @@ export async function parseMonitoringFile(file: File): Promise<MonitoringParseRe
     }
 
     if (!transactions.length) continue;
+    const fallbackSummary = derivedSummary(transactions);
     return {
       transactions,
       sheetName,
       summary: {
-        openingBalance: summaryValue(rows, "Saldo Awal"),
-        balanceShortage: summaryValue(rows, "Saldo Kurang"),
-        updatedBalance: summaryValue(rows, "Saldo Update"),
-        pendingReimburse: summaryValue(rows, "Belum Reimburse"),
+        openingBalance: summaryValue(rows, "Saldo Awal") ?? fallbackSummary.openingBalance,
+        balanceShortage: summaryValue(rows, "Saldo Kurang") ?? fallbackSummary.balanceShortage,
+        updatedBalance: summaryValue(rows, "Saldo Update") ?? fallbackSummary.updatedBalance,
+        pendingReimburse: summaryValue(rows, "Belum Reimburse") ?? fallbackSummary.pendingReimburse,
       },
     };
   }

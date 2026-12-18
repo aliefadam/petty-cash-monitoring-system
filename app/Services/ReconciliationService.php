@@ -7,28 +7,60 @@ use App\Models\Reference;
 use App\Models\Transaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class ReconciliationService
 {
-    public function saveUpload(array $data, $file): Reconciliation
+    public function saveUpload(array $data, $file, string $mode = 'replace'): Reconciliation
     {
-        return DB::transaction(function () use ($data, $file) {
-            $path = $file->store('reconciliations', 'public');
-            $reconciliation = Reconciliation::updateOrCreate(
-                ['month' => $data['month'], 'year' => $data['year']],
-                [
-                    'file_name' => $file->getClientOriginalName(),
-                    'file_path' => $path,
-                    'uploaded_at' => now(),
+        return DB::transaction(function () use ($data, $file, $mode) {
+            if (!$file || !$file->isValid()) {
+                throw ValidationException::withMessages(['file' => 'File upload tidak valid atau sudah tidak tersedia. Silakan pilih file Excel kembali.']);
+            }
+
+            $temporaryPath = $file->getPathname();
+            if (!$temporaryPath || !is_readable($temporaryPath)) {
+                throw ValidationException::withMessages(['file' => 'File upload tidak dapat dibaca oleh server. Silakan coba unggah ulang.']);
+            }
+
+            $extension = strtolower($file->getClientOriginalExtension() ?: 'xlsx');
+            $path = 'reconciliations/' . Str::random(40) . '.' . $extension;
+            $contents = file_get_contents($temporaryPath);
+            if ($contents === false || !Storage::disk('public')->put($path, $contents)) {
+                throw ValidationException::withMessages(['file' => 'File gagal disimpan ke server. Silakan coba lagi.']);
+            }
+            $existing = Reconciliation::where('month', $data['month'])->where('year', $data['year'])->first();
+            $attributes = [
+                'file_name' => $file->getClientOriginalName(),
+                'file_path' => $path,
+                'uploaded_at' => now(),
+            ];
+            if ($mode !== 'append' || !$existing) {
+                $attributes += [
                     'opening_balance' => data_get($data, 'summary.openingBalance'),
                     'balance_shortage' => data_get($data, 'summary.balanceShortage'),
                     'updated_balance' => data_get($data, 'summary.updatedBalance'),
                     'pending_reimburse' => data_get($data, 'summary.pendingReimburse'),
-                ]
+                ];
+            }
+            $reconciliation = Reconciliation::updateOrCreate(
+                ['month' => $data['month'], 'year' => $data['year']],
+                $attributes
             );
-            $reconciliation->transactions()->delete();
-            $reconciliation->transactions()->createMany(array_map(fn ($row) => $this->transactionAttributes($row), $data['transactions']));
+            if ($mode === 'replace') {
+                $reconciliation->transactions()->delete();
+                $reconciliation->transactions()->createMany(array_map(fn ($row) => $this->transactionAttributes($row), $data['transactions']));
+            } else {
+                $nextRowNumber = ((int) $reconciliation->transactions()->max('row_number')) + 1;
+                $reconciliation->transactions()->createMany(array_map(
+                    fn ($row, $index) => $this->transactionAttributes(array_merge($row, ['rowNumber' => $nextRowNumber + $index])),
+                    $data['transactions'],
+                    array_keys($data['transactions'])
+                ));
+                $this->ensureOpeningBalance($reconciliation);
+                $this->recalculateBalances($reconciliation);
+            }
             return $reconciliation->load('transactions');
         });
     }
@@ -121,6 +153,8 @@ class ReconciliationService
             'po' => $row['po'] ?? null,
             'surat_no' => $row['suratNo'] ?? $row['surat_no'] ?? null,
             'reference_code' => ($row['referenceCode'] ?? $row['reference_code'] ?? '') ?: null,
+            'finance_ticket' => ($row['financeTicket'] ?? $row['finance_ticket'] ?? '') ?: null,
+            'internal_memo' => ($row['internalMemo'] ?? $row['internal_memo'] ?? '') ?: null,
             'title' => $row['title'] ?? null,
             'note' => $row['note'] ?? null,
             'debit' => $debit,

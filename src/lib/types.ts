@@ -25,6 +25,8 @@ export interface Transaction {
   po?: string | null;
   suratNo?: string | null;
   referenceCode?: string | null;
+  financeTicket?: string | null;
+  internalMemo?: string | null;
   title?: string | null;
   note?: string | null;
   debit?: number | null;
@@ -56,7 +58,7 @@ export interface Reference {
 
 export interface DetectedCodeDetail {
   code: string;
-  kind: "po" | "prefix" | "rfq" | "pr";
+  kind: "po" | "prefix" | "rfq" | "pr" | "finance";
   source: string;
   found: boolean;
   title?: string | null;
@@ -66,6 +68,8 @@ export interface DetectedCodeDetail {
   type?: string | null;
   issueType?: string | null;
   referencePo?: string | null;
+  financeTicket?: string | null;
+  internalMemo?: string | null;
   currency?: string | null;
   total?: number;
   discount?: number;

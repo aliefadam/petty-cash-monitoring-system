@@ -48,13 +48,14 @@ const persistFilters = (filters: MonitoringFilters) => {
 };
 
 type ManualMonitoringRow = {
-  date: string; inv: string; tl: string; rfq: string; pr: string; po: string; suratNo: string; referenceCode: string; referenceCodeGenerated: boolean;
+  date: string; inv: string; tl: string; rfq: string; pr: string; po: string; suratNo: string; financeTicket: string; internalMemo: string; referenceCode: string; referenceCodeGenerated: boolean;
   title: string; note: string; debit: number | null; credit: number | null;
   transactionLabel: string; reimburse: string;
 };
+type UploadMode = "replace" | "append";
 
 const emptyManualRow = (): ManualMonitoringRow => ({
-  date: new Date().toISOString().slice(0, 10), inv: "", tl: "", rfq: "", pr: "", po: "", suratNo: "", referenceCode: "", referenceCodeGenerated: false,
+  date: new Date().toISOString().slice(0, 10), inv: "", tl: "", rfq: "", pr: "", po: "", suratNo: "", financeTicket: "", internalMemo: "", referenceCode: "", referenceCodeGenerated: false,
   title: "", note: "", debit: null, credit: null, transactionLabel: "", reimburse: "",
 });
 const formatDetailMoney = (amount: number, currency?: string | null) => {
@@ -96,6 +97,7 @@ export default function RekonsiliasiDetail() {
   const [financeError, setFinanceError] = useState("");
   const [updateOpen, setUpdateOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadMode, setUploadMode] = useState<UploadMode>("replace");
   const [uploadError, setUploadError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -113,7 +115,7 @@ export default function RekonsiliasiDetail() {
     if (!open || !selected) return;
 
     let cancelled = false;
-    const requests = new Map<string, { code: string; kind: "po" | "rfq" | "pr" | "prefix" }>();
+    const requests = new Map<string, { code: string; kind: "po" | "rfq" | "pr" | "prefix" | "finance" }>();
     if (selected.po?.trim()) requests.set(`po:${selected.po.trim()}`, { code: selected.po.trim(), kind: "po" });
     if (selected.rfq?.trim()) requests.set(`rfq:${selected.rfq.trim()}`, { code: selected.rfq.trim(), kind: "rfq" });
     if (selected.pr?.trim()) requests.set(`pr:${selected.pr.trim()}`, { code: selected.pr.trim(), kind: "pr" });
@@ -121,6 +123,8 @@ export default function RekonsiliasiDetail() {
       const kind = keyword.kind === "po" ? "po" : "prefix";
       requests.set(`${kind}:${keyword.value}`, { code: keyword.value, kind });
     });
+    if (selected.financeTicket?.trim()) requests.set(`finance:${selected.financeTicket.trim()}`, { code: selected.financeTicket.trim(), kind: "finance" });
+    if (selected.internalMemo?.trim()) requests.set(`finance:${selected.internalMemo.trim()}`, { code: selected.internalMemo.trim(), kind: "finance" });
     setDetailLoading(true);
     setDetailResults([]);
 
@@ -159,6 +163,7 @@ export default function RekonsiliasiDetail() {
       const latestDate = parsed.transactions.reduce((latest, row) => row.date > latest ? row.date : latest, parsed.transactions[0].date);
       router.post("/rekonsiliasi", {
         file: uploadFile,
+        mode: uploadMode,
         month: Number(latestDate.slice(5, 7)),
         year: Number(latestDate.slice(0, 4)),
         transactionsJson: JSON.stringify(parsed.transactions),
@@ -168,7 +173,7 @@ export default function RekonsiliasiDetail() {
         onSuccess: () => {
           setUpdateOpen(false);
           setUploadFile(null);
-          toast.success("File diperbarui", `${parsed.transactions.length} baris monitoring berhasil dibaca.`);
+          toast.success(uploadMode === "append" ? "Data ditambahkan" : "File diperbarui", `${parsed.transactions.length} baris monitoring berhasil ${uploadMode === "append" ? "ditambahkan" : "dibaca"}.`);
         },
         onError: (errors) => setUploadError(String(Object.values(errors)[0] ?? "File gagal disimpan.")),
         onFinish: () => setUploading(false),
@@ -219,6 +224,8 @@ export default function RekonsiliasiDetail() {
       pr: transaction.pr ?? "",
       po: transaction.po ?? "",
       suratNo: transaction.suratNo ?? "",
+      financeTicket: transaction.financeTicket ?? "",
+      internalMemo: transaction.internalMemo ?? "",
       referenceCode: transaction.referenceCode ?? "",
       referenceCodeGenerated: false,
       title: transaction.title ?? "",
@@ -251,6 +258,18 @@ export default function RekonsiliasiDetail() {
       setReferenceError(message);
     } finally {
       setGeneratingReference(false);
+    }
+  };
+
+  const copyReference = async () => {
+    const code = manualRow.referenceCode.trim();
+    if (!code) return;
+
+    try {
+      await navigator.clipboard.writeText(code);
+      toast.success("Code disalin", `Nomor referensi ${code} berhasil disalin.`);
+    } catch {
+      toast.error("Gagal menyalin code", "Clipboard tidak dapat diakses oleh browser.");
     }
   };
 
@@ -391,6 +410,23 @@ export default function RekonsiliasiDetail() {
         ) : <span className="text-slate-300">-</span>;
       },
     },
+    {
+      key: "externalKey", header: "External Key", className: "min-w-64",
+      cell: (t) => {
+        const keys = [["FINANCE TICKET", t.financeTicket], ["INTERNAL MEMO", t.internalMemo], ["NO. REFERENSI", t.referenceCode]]
+          .filter((entry): entry is [string, string] => Boolean(entry[1]?.trim()));
+        return keys.length ? (
+          <div className="flex flex-wrap gap-1.5">
+            {keys.map(([label, value]) => (
+              <span key={label} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 font-mono text-xs font-semibold text-blue-700">
+                <span className="shrink-0 font-sans text-[10px] font-bold tracking-wide opacity-70">{label}</span>
+                <span className="break-all">{value}</span>
+              </span>
+            ))}
+          </div>
+        ) : <span className="text-slate-300">-</span>;
+      },
+    },
     { key: "title", header: "Title", className: "min-w-72", cell: (t) => <span className="line-clamp-2 font-medium text-slate-700">{t.title || "-"}</span> },
     {
       key: "type", header: "Tipe", align: "center", cell: (t) => (
@@ -427,7 +463,7 @@ export default function RekonsiliasiDetail() {
         subtitle={rec ? `Sumber file: ${rec.fileName}` : "Belum ada file monitoring. Unggah file untuk mulai."}
         action={
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" icon="upload" onClick={() => { setUploadFile(null); setUploadError(""); setUpdateOpen(true); }}>Perbarui File</Button>
+            <Button variant="secondary" icon="upload" onClick={() => { setUploadFile(null); setUploadError(""); setUploadMode("replace"); setUpdateOpen(true); }}>Perbarui File</Button>
             <Button icon="plus" onClick={openAdd}>Tambah Data</Button>
           </div>
         }
@@ -458,7 +494,7 @@ export default function RekonsiliasiDetail() {
         data={data}
         columns={columns}
         rowKey={(t) => t.id}
-        searchText={(t) => `${t.date} ${t.inv ?? ""} ${t.tl ?? ""} ${t.rfq ?? ""} ${t.pr ?? ""} ${t.po ?? ""} ${t.suratNo ?? ""} ${t.referenceCode ?? ""} ${t.title ?? ""} ${t.note ?? ""} ${t.transactionLabel ?? ""} ${t.reimburse ?? ""} ${t.amount} ${t.keywords.map((k) => k.value).join(" ")}`}
+        searchText={(t) => `${t.date} ${t.inv ?? ""} ${t.tl ?? ""} ${t.rfq ?? ""} ${t.pr ?? ""} ${t.po ?? ""} ${t.suratNo ?? ""} ${t.financeTicket ?? ""} ${t.internalMemo ?? ""} ${t.referenceCode ?? ""} ${t.title ?? ""} ${t.note ?? ""} ${t.transactionLabel ?? ""} ${t.reimburse ?? ""} ${t.amount} ${t.keywords.map((k) => k.value).join(" ")}`}
         onSearchChange={setTableSearch}
         searchPlaceholder="Cari PO, PR, title, note, atau nominal..."
         showRefresh={false}
@@ -551,6 +587,8 @@ export default function RekonsiliasiDetail() {
                 <DetailField label="PR" value={selected.pr} />
                 <DetailField label="PO" value={selected.po} />
                 <DetailField label="Surat No" value={selected.suratNo} />
+                <DetailField label="Finance Ticket" value={selected.financeTicket} />
+                <DetailField label="Internal Memo" value={selected.internalMemo} />
                 <DetailField label="No. Referensi" value={selected.referenceCode} />
                 <DetailField label="Title" value={selected.title} />
                 <DetailField label="Note" value={selected.note} />
@@ -600,7 +638,7 @@ export default function RekonsiliasiDetail() {
                 </div>
               ) : detailResults.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 text-center text-sm text-slate-500">
-                  Tidak ada internal key PO, RFQ, PR, atau prefix yang dapat dicari.
+                  Tidak ada internal key atau external key yang dapat dicari.
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -612,7 +650,7 @@ export default function RekonsiliasiDetail() {
                           <p className="font-mono text-xs font-semibold text-blue-700">{detail.code}</p>
                         </div>
                         <Badge tone={detail.source === "bmt-finance" ? "green" : "amber"}>
-                          {detail.source === "bmt-finance" ? "BMT Finance" : `BMT Multisales · ${detail.kind.toUpperCase()}`}
+                            {detail.source === "bmt-finance" ? "BMT Finance" : `BMT Multisales · ${detail.kind.toUpperCase()}`}
                         </Badge>
                       </div>
 
@@ -626,6 +664,8 @@ export default function RekonsiliasiDetail() {
                           <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-500">
                             {detail.date && <span>Tanggal: <b className="font-semibold text-slate-700">{detail.date}</b></span>}
                             {detail.status && <span>Status: <b className="font-semibold text-slate-700">{detail.status}</b></span>}
+                            {detail.financeTicket && <span>Finance Ticket: <b className="font-semibold text-slate-700">{detail.financeTicket}</b></span>}
+                            {detail.internalMemo && <span>Internal Memo: <b className="font-semibold text-slate-700">{detail.internalMemo}</b></span>}
                             {detail.referencePo && <span>Referensi PO: <b className="font-semibold text-slate-700">{detail.referencePo}</b></span>}
                             {detail.currency && <span>Mata uang: <b className="font-semibold text-slate-700">{detail.currency}</b></span>}
                           </div>
@@ -826,21 +866,50 @@ export default function RekonsiliasiDetail() {
         open={updateOpen}
         onClose={() => !uploading && setUpdateOpen(false)}
         title="Perbarui File Monitoring"
-        subtitle="Unggah workbook format monitoring PO untuk mengganti data yang tampil."
+        subtitle={uploadMode === "append" ? "Unggah workbook untuk menambahkan baris ke data yang sudah ada." : "Unggah workbook format monitoring PO untuk mengganti data yang tampil."}
         icon="upload"
         footer={
           <>
             <Button variant="secondary" onClick={() => setUpdateOpen(false)} disabled={uploading}>Batal</Button>
-            <Button icon="check" loading={uploading} onClick={submitUpload}>Baca & Perbarui</Button>
+            <Button icon="check" loading={uploading} onClick={submitUpload}>{uploadMode === "append" ? "Baca & Tambah" : "Baca & Perbarui"}</Button>
           </>
         }
       >
-        <FileDrop
-          label="File Monitoring PO (.xlsx)"
-          file={uploadFile}
-          onChange={(file) => { setUploadFile(file); setUploadError(""); }}
-          error={uploadError}
-        />
+        <div className="space-y-5">
+          <FileDrop
+            label="File Monitoring PO (.xlsx)"
+            file={uploadFile}
+            onChange={(file) => { setUploadFile(file); setUploadError(""); }}
+            error={uploadError}
+          />
+          <div>
+            <p className="mb-2 text-xs font-bold tracking-wide text-slate-600 uppercase">Cara memproses data</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {([
+                { value: "replace", title: "Ganti semua data", text: "Hapus data lama lalu gunakan seluruh isi file ini." },
+                { value: "append", title: "Tambah data", text: "Pertahankan data lama dan tambahkan baris dari file ini." },
+              ] as const).map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setUploadMode(option.value)}
+                  className={cn(
+                    "flex cursor-pointer items-start gap-3 rounded-2xl border p-4 text-left transition-all duration-300",
+                    uploadMode === option.value ? "border-blue-500 bg-blue-50 shadow-md shadow-blue-500/10" : "border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50/40"
+                  )}
+                >
+                  <span className={cn("mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2", uploadMode === option.value ? "border-blue-600" : "border-slate-300")}>
+                    {uploadMode === option.value && <span className="h-2.5 w-2.5 rounded-full bg-blue-600" />}
+                  </span>
+                  <span>
+                    <span className="block text-sm font-bold text-slate-800">{option.title}</span>
+                    <span className="mt-1 block text-xs leading-relaxed text-slate-500">{option.text}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
       </Modal>
 
       <Modal
@@ -867,6 +936,8 @@ export default function RekonsiliasiDetail() {
             <SearchableSelect label="PR" field="pr" value={manualRow.pr} onChange={(pr) => setManualRow((row) => ({ ...row, pr }))} />
             <SearchableSelect label="PO" field="po" value={manualRow.po} onChange={(po) => setManualRow((row) => ({ ...row, po }))} />
             <TextInput label="SURAT NO" value={manualRow.suratNo} onChange={(suratNo) => setManualRow((row) => ({ ...row, suratNo }))} />
+            <SearchableSelect label="FINANCE TICKET" field="finance" value={manualRow.financeTicket} onChange={(financeTicket) => setManualRow((row) => ({ ...row, financeTicket }))} />
+            <TextInput label="INTERNAL MEMO" value={manualRow.internalMemo} onChange={(internalMemo) => setManualRow((row) => ({ ...row, internalMemo }))} />
             <div className="min-w-0 sm:col-span-2 lg:col-span-3">
                 <div className="flex items-end gap-2 rounded-2xl border border-blue-100 bg-blue-50/50 p-2">
                 <div className="min-w-0 flex-1">
@@ -878,6 +949,11 @@ export default function RekonsiliasiDetail() {
                   />
                 </div>
                 <div className="flex shrink-0 gap-2">
+                  {manualRow.referenceCode.trim() && (
+                    <Button size="md" variant="secondary" icon="copy" title="Salin No. Referensi" onClick={() => void copyReference()}>
+                      Salin Code
+                    </Button>
+                  )}
                   <Button size="md" variant="primary" icon="refresh" title="Generate No. Referensi" loading={generatingReference} disabled={generatingReference} onClick={generateReference}>
                     Generate No. Referensi
                   </Button>

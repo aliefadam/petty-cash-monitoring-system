@@ -167,20 +167,24 @@ export function DataTable<T>({
         ) : (
           <>
             {/* Desktop table */}
-            <div className="thin-scroll hidden overflow-x-auto md:block">
-              <table className="w-full text-left text-sm">
+            <div className="thin-scroll hidden max-w-full overflow-x-auto md:block">
+              <table className="w-full min-w-[980px] text-left text-sm">
                 <thead>
                   <tr className="bg-blue-50/50 text-xs font-bold tracking-wider text-slate-500 uppercase">
                     <th className="w-14 px-6 py-3.5">No</th>
                     {columns.map((c) => (
                       <th
                         key={c.key}
-                        className={cn("px-4 py-3.5", c.align === "right" && "text-right", c.align === "center" && "text-center")}
+                        className={cn(
+                          "px-4 py-3.5",
+                          c.align === "right" && "text-right",
+                          c.align === "center" && "text-center",
+                        )}
                       >
                         {c.header}
                       </th>
                     ))}
-                    {actions && <th className="px-6 py-3.5 text-center">Aksi</th>}
+                    {actions && <th className="sticky right-0 z-20 w-40 min-w-40 border-l border-blue-200 bg-blue-50/95 px-3 py-3.5 text-center backdrop-blur-sm">Aksi</th>}
                   </tr>
                 </thead>
                 <tbody key={`${current}-${query}`}>
@@ -205,7 +209,7 @@ export function DataTable<T>({
                         </td>
                       ))}
                       {actions && (
-                        <td className="px-6 py-4">
+                        <td className="sticky right-0 z-10 w-40 min-w-40 border-l border-blue-200 bg-white bg-clip-padding px-3 py-4 shadow-[-8px_0_16px_-12px_rgba(15,23,42,0.55)] transition-colors group-hover:bg-blue-50">
                           <div className="flex items-center justify-center gap-1.5">{actions(row)}</div>
                         </td>
                       )}

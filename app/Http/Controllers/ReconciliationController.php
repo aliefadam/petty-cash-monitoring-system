@@ -127,7 +127,7 @@ class ReconciliationController extends Controller
     {
         $this->authorize('create', Reconciliation::class);
         $data = $request->validated();
-        $rec = $this->service->saveUpload($data, $request->file('file'));
+        $rec = $this->service->saveUpload($data, $request->file('file'), $data['mode'] ?? 'replace');
         return redirect()->route('reconciliations.index')->with('notice', 'File monitoring berhasil diperbarui.');
     }
     public function addMonitoringTransaction(Request $request): RedirectResponse
@@ -170,6 +170,8 @@ class ReconciliationController extends Controller
             'transaction.suratNo' => ['nullable', 'string', 'max:150'],
             'transaction.referenceCode' => ['nullable', 'string', 'size:7'],
             'transaction.referenceCodeGenerated' => ['nullable', 'boolean'],
+            'transaction.financeTicket' => ['nullable', 'string', 'max:150'],
+            'transaction.internalMemo' => ['nullable', 'string', 'max:150'],
             'transaction.title' => ['nullable', 'string'],
             'transaction.note' => ['nullable', 'string'],
             'transaction.debit' => ['nullable', 'numeric', 'min:0'],
